@@ -54,7 +54,21 @@ command -v "$DOCKER" >/dev/null 2>&1 \
 "$DOCKER" info >/dev/null 2>&1 \
   || die "cannot reach the ${DOCKER} daemon. Is Docker Desktop running?"
 
-if ! "$DOCKER" image inspect "$IMAGE" >/dev/null 2>&1; then
+# --- Image presence --------------------------------------------------------
+# Two probes, because one is not trustworthy on Docker Desktop. With Resource
+# Saver on (the default) the daemon is stopped after five idle minutes, and
+# the `docker info` above is what wakes it — it returns success a beat before
+# the daemon has finished starting. In that beat, `image inspect <tag>` answers
+# "No such image" for an image `image ls` still lists and `docker run` still
+# runs. Believing that single probe sends the user into a 10-minute rebuild of
+# an image sitting right there, so ask both ways. (`inspect --platform` is no
+# use as a fallback: it fails in the same window.)
+image_present() {
+  "$DOCKER" image inspect "$IMAGE" >/dev/null 2>&1 && return 0
+  [[ -n "$("$DOCKER" image ls -q "$IMAGE" 2>/dev/null)" ]]
+}
+
+if ! image_present; then
   repo="$(resolve_repo || true)"
   {
     echo "racadm: image '${IMAGE}' not found. Build it first:"

@@ -67,7 +67,7 @@ RACADM_MOUNT="$PWD/certs" racadm -r 192.0.2.10 -u admin -i \
 
 ## Notes from the field
 
-Two non-obvious things are baked in, both learned the hard way:
+Three non-obvious things are baked in, all learned the hard way:
 
 **SHA-1 signatures.** RHEL 9 distrusts SHA-1 package signatures by default,
 which breaks the Dell repo. The image runs
@@ -79,6 +79,16 @@ passed with `-p PASSWORD`, failing with *"Unable to perform requested
 operation"*. Use `-i` instead — racadm then reads username and password from
 stdin, which the wrapper supports by never forcing a TTY. See the
 [Dell community thread](https://www.dell.com/community/en/conversations/systems-management-general/unable-to-upload-private-ssl-key/66c47fd85637db1fca1acc80).
+
+**A waking Docker daemon lies about its images.** Docker Desktop's Resource
+Saver (on by default, `autoPauseTimeoutSeconds: 300`) stops the daemon after
+five idle minutes. The next command wakes it — and returns success just before
+the daemon has finished starting. In that gap `docker image inspect
+racadm:latest` answers *"No such image"* for an image `docker image ls` lists
+and `docker run` runs without complaint. Reproducible on demand: leave Docker
+alone for six minutes, then look. The wrapper and `make check` therefore accept
+either probe before declaring the image missing — a false negative there would
+send you into a ten-minute rebuild for nothing.
 
 ## Scope
 

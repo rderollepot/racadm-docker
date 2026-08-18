@@ -21,8 +21,11 @@ install: ## Symlink bin/racadm into PREFIX/bin (default ~/.local/bin)
 uninstall: ## Remove the installed wrapper
 	rm -f $(PREFIX)/bin/racadm
 
+# `image inspect` alone is not proof of absence: a Docker Desktop VM
+# resuming from Resource Saver denies a tag that `image ls` still lists.
 check: ## Verify the image is present and racadm answers
 	@docker image inspect $(IMAGE) >/dev/null 2>&1 \
+	  || [ -n "$$(docker image ls -q $(IMAGE))" ] \
 	  || { echo "image $(IMAGE) missing — run 'make build'"; exit 1; }
 	docker run --rm --platform=$(PLATFORM) $(IMAGE) racadm version
 
