@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+#
+# racadm - run Dell's racadm CLI inside a container.
+#
+# Dell only ships racadm for x86_64 Linux, so on macOS (and on arm64 in
+# general) it runs through an emulated linux/amd64 container. This wrapper
+# makes that transparent: put it on your PATH and `racadm` behaves like the
+# native binary.
+#
+# The current directory is mounted at /mnt inside the container and is also
+# the container's working directory, so file arguments work either way:
+#
+#   racadm -r 10.0.0.1 -u admin -i sslkeyupload -t 1 -f server.key
+#   racadm -r 10.0.0.1 -u admin -i sslkeyupload -t 1 -f /mnt/server.key
+#
+# Credentials can be piped in when using racadm's interactive auth (-i);
+# the wrapper only allocates a TTY when stdin is one, so this works:
+#
+#   printf '%s\n%s\n' "$user" "$pass" | racadm -r 10.0.0.1 -i getsysinfo
+#
+# Environment overrides:
+#   RACADM_IMAGE     container image        (default: racadm:latest)
+#   RACADM_PLATFORM  container platform     (default: linux/amd64)
+#   RACADM_MOUNT     host dir bound to /mnt (default: current directory)
+#   RACADM_DOCKER    container CLI          (default: docker)
+#
+
+set -euo pipefail
+
+IMAGE="${RACADM_IMAGE:-racadm:latest}"
+PLATFORM="${RACADM_PLATFORM:-linux/amd64}"
+MOUNT="${RACADM_MOUNT:-$PWD}"
+DOCKER="${RACADM_DOCKER:-docker}"
+
+# --- Locate the source checkout so build hints can be copy-pasteable -------
+# Works whether this script was symlinked onto PATH (the `make install`
+# default) or copied there; falls back to a generic hint if neither holds.
+resolve_repo() {
+  local src="${BASH_SOURCE[0]}" dir
+  while [[ -L "$src" ]]; do
+    dir="$(cd -P "$(dirname "$src")" && pwd)"
+    src="$(readlink "$src")"
+    [[ "$src" != /* ]] && src="${dir}/${src}"
+  done
+  dir="$(cd -P "$(dirname "$src")/.." && pwd)"
+  [[ -f "${dir}/Dockerfile" ]] && printf '%s' "$dir"
+}
+
+die() { echo "racadm: $*" >&2; exit 1; }
+
+command -v "$DOCKER" >/dev/null 2>&1 \
+  || die "'${DOCKER}' not found on PATH. Install Docker, or set RACADM_DOCKER (e.g. podman)."
+
+"$DOCKER" info >/dev/null 2>&1 \
+  || die "cannot reach the ${DOCKER} daemon. Is Docker Desktop running?"
+
+if ! "$DOCKER" image inspect "$IMAGE" >/dev/null 2>&1; then
+  repo="$(resolve_repo || true)"
+  {
+    echo "racadm: image '${IMAGE}' not found. Build it first:"
+    if [[ -n "$repo" ]]; then
+      echo "  make -C ${repo} build"
+    else
+      echo "  ${DOCKER} build --platform=${PLATFORM} -t ${IMAGE} <racadm-docker checkout>"
+    fi
+  } >&2
+  exit 1
+fi
+
+[[ -d "$MOUNT" ]] || die "RACADM_MOUNT '${MOUNT}' is not a directory."
+
+# --- Run -------------------------------------------------------------------
+# -i is always passed so piped stdin reaches racadm; -t only when we really
+# have a terminal, otherwise docker errors out on a non-tty input device.
+args=(run --rm -i --platform="$PLATFORM" -v "${MOUNT}:/mnt" -w /mnt)
+[[ -t 0 && -t 1 ]] && args+=(-t)
+
+exec "$DOCKER" "${args[@]}" "$IMAGE" racadm "$@"
